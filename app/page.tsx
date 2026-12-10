@@ -95,8 +95,9 @@ export default function Home() {
   const [newTodo, setNewTodo] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const supabase = getSupabaseBrowserClient();
-  const [status, setStatus] = useState("");
+  const supabase = useMemo(() => getSupabaseBrowserClient(), []);
+  const [status, setStatus] = useState<{ kind: "error" | "success" | "info"; text: string } | null>(null);
+  const [isAuthLoading, setIsAuthLoading] = useState(false);
   // const {
   //   data: { user },
   // } = await supabase.auth.getUser();
@@ -117,43 +118,128 @@ export default function Home() {
 
 
 
+  const getAuthErrorMessage = (error: { message: string; code?: string }) => {
+    const code = error.code?.toLowerCase();
+    const message = error.message.toLowerCase();
+
+    if (code === "invalid_credentials" || message.includes("invalid login credentials")) {
+      return "Email or password is incorrect.";
+    }
+    if (code === "email_address_not_authorized" || message.includes("email not allowed")) {
+      return "This email address is not allowed.";
+    }
+    if (code === "user_already_exists" || message.includes("already registered") || message.includes("already exists")) {
+      return "An account with this email already exists.";
+    }
+    if (message.includes("password") && (message.includes("weak") || message.includes("at least") || message.includes("6"))) {
+      return "Use at least 8 characters for your password.";
+    }
+    if (code === "email_not_confirmed" || message.includes("email not confirmed")) {
+      return "Please confirm your email before signing in.";
+    }
+    if (message.includes("rate limit") || message.includes("too many")) {
+      return "Too many attempts. Please wait a moment and try again.";
+    }
+    if (message.includes("network") || message.includes("fetch")) {
+      return "Could not reach the server. Check your connection and try again.";
+    }
+
+    return error.message || "Something went wrong. Please try again.";
+  };
+
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    
-   if(isSignUp){
-     const { error, data} = await supabase.auth.signUp({
-      email: email,
-      password: password,
-      options: {
-        data: {
-          display_name: userName,
-        },
-      },
-    });
-    console.log("Sign up response:", data);
-    if (error) {
-          setStatus(`Error: ${error.message}`);
+    setStatus(null);
+    setIsAuthLoading(true);
+
+    try {
+      if (isSignUp) {
+        const { error, data } = await supabase.auth.signUp({
+          email: email.trim(),
+          password,
+          options: {
+            data: {
+              display_name: userName.trim(),
+            },
+          },
+        });
+
+        if (error) {
+          setStatus({ kind: "error", text: getAuthErrorMessage(error) });
+        } else if (data.session) {
+          setCurrentUser(data.user ?? null);
+          setIsAuthenticated(true);
+          setStatus({ kind: "success", text: "Your account is ready." });
+        } else {
+          setStatus({ kind: "success", text: "Check your inbox to confirm your account." });
+        }
+      } else {
+        const { error, data } = await supabase.auth.signInWithPassword({
+          email: email.trim(),
+          password,
+        });
+
+        if (error) {
+          setStatus({ kind: "error", text: getAuthErrorMessage(error) });
         } else {
           setCurrentUser(data.user ?? null);
-          console.log("User signed up:", data.user);
-          setStatus("Check your inbox to confirm the new account");
+          setIsAuthenticated(true);
+          setStatus({ kind: "success", text: "Signed in successfully." });
         }
-   }else {
-    const { error, data } = await supabase.auth.signInWithPassword({
-      email: email,
-      password: password,
+      }
+    } catch {
+      setStatus({ kind: "error", text: "Could not complete sign-in. Please try again." });
+    } finally {
+      setIsAuthLoading(false);
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    setStatus(null);
+    setIsAuthLoading(true);
+
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: {
+        redirectTo: `${window.location.origin}`,
+      },
     });
-    console.log("Sign in response:", data);
+
     if (error) {
-      setStatus(`Error: ${error.message}`);
+      setStatus({ kind: "error", text: getAuthErrorMessage(error) });
+      setIsAuthLoading(false);
+    }
+  };
+
+  const handleForgotPassword = async () => {
+    const normalizedEmail = email.trim();
+    if (!normalizedEmail) {
+      setStatus({ kind: "error", text: "Enter your email address first." });
+      return;
+    }
+
+    setStatus(null);
+    setIsAuthLoading(true);
+    const { error } = await supabase.auth.resetPasswordForEmail(normalizedEmail, {
+      redirectTo: `${window.location.origin}`,
+    });
+    setIsAuthLoading(false);
+
+    if (error) {
+      setStatus({ kind: "error", text: getAuthErrorMessage(error) });
     } else {
-      setStatus("Signed in successfully");
-      setCurrentUser(data.user ?? null);
-      console.log("User signed in:", data.user);
-      setIsAuthenticated(true);
+      setStatus({ kind: "success", text: "Password reset instructions have been sent to your email." });
     }
-    }
-  }
+  };
+
+  const clearStatus = () => {
+    if (status) setStatus(null);
+  };
+
+  const switchAuthMode = () => {
+    setStatus(null);
+    setIsSignUp((current) => !current);
+  };
 
 
 
@@ -161,6 +247,7 @@ export default function Home() {
      const { data: authListener } = supabase.auth.onAuthStateChange(
       (_event, session)=> {
         setCurrentUser(session?.user ?? null);
+        setIsAuthenticated(Boolean(session?.user));
       }
     );
  return ()=> {
@@ -179,12 +266,17 @@ export default function Home() {
       .order("created_at", { ascending: false });
 
     if (error) {
-      setStatus(error.message);
+      setStatus({ kind: "error", text: error.message });
       return;
     }
 
     setTodos(
-      (data ?? []).map((todo: any) => ({
+      (data ?? []).map((todo: {
+        id: number;
+        title: string;
+        completed: boolean;
+        task_group: Todo["group"];
+      }) => ({
         id: todo?.id,
         title: todo.title,
         completed: todo.completed,
@@ -195,19 +287,19 @@ export default function Home() {
 
   void loadTodos();
    
-  },[currentUser])
+  },[currentUser, supabase])
 
 
   const signOut = async () => {
+    setStatus(null);
     const { error } = await supabase.auth.signOut();  
-    setCurrentUser(null);
 
     if (error) {
-      setStatus(`Error signing out: ${error.message}`);
+      setStatus({ kind: "error", text: `Could not sign out. ${getAuthErrorMessage(error)}` });
     } else {
+      setCurrentUser(null);
       setIsAuthenticated(false);
-      // setStatus("Signed out successfully");
-      alert("Signed out successfully");
+      setStatus({ kind: "success", text: "Signed out successfully." });
     }
   };
 
@@ -215,23 +307,55 @@ export default function Home() {
     event.preventDefault();
     const title = newTodo.trim();
     if (!title) return;
-    const { data, error } = await supabase
-  .from("todos")
-.insert({ user_id: currentUser?.id, title, task_group: activeView=== "all" || activeView === "today" ? "today" : "upcoming" } as never)
-  // .select()
-  // .single();
-console.log(activeView);
-if (error) {
-  setStatus(error.message);
-  return;
-}
-// Add `data` to state, mapping `task_group` to the UI's `group` field.
-    setTodos((current) => [
-      { id: Date.now(), title, completed: false, group: activeView=== "all" || activeView === "today" ? "today" : "upcoming" },
-      ...current,
-    ]);
+    if (!currentUser) {
+      setStatus({ kind: "error", text: "Sign in to add a task." });
+      return;
+    }
+
+    const group = activeView === "upcoming" ? "upcoming" : "today";
+    const temporaryId = -Date.now();
+    const optimisticTodo: Todo = {
+      id: temporaryId,
+      title,
+      completed: false,
+      group,
+    };
+
+    setTodos((current) => [optimisticTodo, ...current]);
     setNewTodo("");
-    // setActiveView("today");
+    setStatus(null);
+
+    const { data, error } = await supabase
+      .from("todos")
+      .insert({ user_id: currentUser.id, title, task_group: group } as never)
+      .select("id, title, completed, task_group")
+      .single();
+
+    if (error || !data) {
+      setTodos((current) => current.filter((todo) => todo.id !== temporaryId));
+      setNewTodo(title);
+      setStatus({ kind: "error", text: error?.message ?? "Could not save the task." });
+      return;
+    }
+
+    const savedTodo = data as {
+      id: number;
+      title: string;
+      completed: boolean;
+      task_group: Todo["group"];
+    };
+    setTodos((current) =>
+      current.map((todo) =>
+        todo.id === temporaryId
+          ? {
+              id: savedTodo.id,
+              title: savedTodo.title,
+              completed: savedTodo.completed,
+              group: savedTodo.task_group,
+            }
+          : todo
+      )
+    );
   }
 
   async function toggleTodo(todo: Todo) {
@@ -245,7 +369,7 @@ if (error) {
     .eq("user_id", currentUser.id);
 
   if (error) {
-    setStatus(error.message);
+    setStatus({ kind: "error", text: error.message });
     return;
   }
 
@@ -266,8 +390,8 @@ async function deleteTodo(todo: Todo) {
     .eq("user_id", currentUser.id);
 
   if (error) {
-    alert("error: " + error.message);
-    setStatus(error.message);
+    setTodos((items) => [...items, todo]);
+    setStatus({ kind: "error", text: `Could not delete the task. ${error.message}` });
     return;
   }
 
@@ -305,34 +429,39 @@ async function deleteTodo(todo: Todo) {
               <h2>{isSignUp ? "Create your account" : "Good to see you."}</h2>
               <p>{isSignUp ? "Start making room for what matters." : "Let’s make today feel a little lighter."}</p>
             </div>
-            <button type="button" className="google-button" onClick={() => { setUserName("Google User"); setIsAuthenticated(true); }}>
-              <GoogleMark /> Continue with Google
+            <button type="button" className="google-button" onClick={handleGoogleSignIn} disabled={isAuthLoading}>
+              <GoogleMark /> {isAuthLoading ? "Connecting..." : "Continue with Google"}
             </button>
             <div className="auth-divider"><span /> <span>or continue with email</span> <span /></div>
             <form className="auth-form" onSubmit={handleSubmit}>
               {isSignUp && (
                 <label className="field">
                   <span>Your name</span>
-                  <input name="name" type="text" placeholder="Jamie Parker" value={userName} onChange={(e) => setUserName(e.target.value)} autoComplete="name" required />
+                  <input name="name" type="text" placeholder="Jamie Parker" value={userName} onChange={(e) => { setUserName(e.target.value); clearStatus(); }} autoComplete="name" required />
                 </label>
               )}
               <label className="field">
                 <span>Email address</span>
-                <input name="email" type="email" placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required />
+                <input name="email" type="email" placeholder="you@example.com" value={email} onChange={(e) => { setEmail(e.target.value); clearStatus(); }} autoComplete="email" required />
               </label>
               <label className="field">
                 <span>Password</span>
-                <input name="password" type="password" placeholder="At least 8 characters" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={isSignUp ? "new-password" : "current-password"} minLength={8} required />
+                <input name="password" type="password" placeholder="At least 8 characters" value={password} onChange={(e) => { setPassword(e.target.value); clearStatus(); }} autoComplete={isSignUp ? "new-password" : "current-password"} minLength={8} required />
               </label>
-              {!isSignUp && <button className="forgot-link" type="button">Forgot password?</button>}
-              <button className="primary-button auth-submit" onClick={(()=> handleSubmit)} >{isSignUp ? "Create account" : "Sign in"} <span aria-hidden="true">→</span></button>
-              {status && <p className="status-message">{status}</p>}
+              {!isSignUp && <button className="forgot-link" type="button" onClick={handleForgotPassword} disabled={isAuthLoading}>Forgot password?</button>}
+              <button className="primary-button auth-submit" type="submit" disabled={isAuthLoading}>
+                {isAuthLoading ? "Please wait..." : isSignUp ? "Create account" : "Sign in"} <span aria-hidden="true">→</span>
+              </button>
+              {status && (
+                <p className={`status-message status-${status.kind}`} role={status.kind === "error" ? "alert" : "status"} aria-live="polite">
+                  {status.text}
+                </p>
+              )}
             </form>
             <p className="auth-switch">
               {isSignUp ? "Already have an account?" : "New to daylist?"}{" "}
-              <button type="button" onClick={() => setIsSignUp((current) => !current)}>{isSignUp ? "Sign in" : "Create an account"}</button>
+              <button type="button" onClick={switchAuthMode}>{isSignUp ? "Sign in" : "Create an account"}</button>
             </p>
-            <p className="demo-note">Demo UI only — no account or Google sign-in is connected.</p>
           </div>
           <div className="auth-legal">By continuing, you agree to our <a href="#terms">Terms</a> and <a href="#privacy">Privacy Policy</a>.</div>
         </section>
@@ -341,6 +470,10 @@ async function deleteTodo(todo: Todo) {
   }
 
   const firstName = userName.split(" ")[0] || "Jamie";
+  const profileName =
+    typeof currentUser?.user_metadata?.display_name === "string"
+      ? currentUser.user_metadata.display_name
+      : currentUser?.email?.split("@")[0] || firstName;
   const pageTitle = activeView === "all" ? "All tasks" : navigation.find((item) => item.id === activeView)?.label;
   const dateLabel = new Intl.DateTimeFormat("en", { weekday: "long", month: "long", day: "numeric" }).format(new Date());
 
@@ -360,8 +493,8 @@ async function deleteTodo(todo: Todo) {
         <div className="sidebar-bottom">
           <div className="sidebar-tip"><div className="tip-icon"><Icon name="sparkle" size={17} /></div><strong>Small steps count.</strong><p>You’re doing better than you think. Keep going.</p></div>
           <div className="profile-row">
-            <div className="avatar">{currentUser?.user_metadata.display_name.charAt(0).toUpperCase()}</div>
-            <div className="profile-copy"><strong>{currentUser?.user_metadata.display_name}</strong><span>Free plan</span></div>
+            <div className="avatar">{profileName.charAt(0).toUpperCase()}</div>
+            <div className="profile-copy"><strong>{profileName}</strong><span>Free plan</span></div>
             <button className="icon-button logout-button" aria-label="Sign out" onClick={() => signOut()}><Icon name="logout" size={18} /></button>
           </div>
         </div>
@@ -372,10 +505,15 @@ async function deleteTodo(todo: Todo) {
           <div className="mobile-brand"><Brand /></div>
           <div className="date-label">{dateLabel}</div>
           <label className="search-box"><Icon name="search" size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search tasks..." aria-label="Search tasks" /><kbd>⌘ K</kbd></label>
-          <button className="avatar header-avatar" aria-label={`Signed in as ${userName}`}>{firstName.charAt(0).toUpperCase()}</button>
+          <button className="avatar header-avatar" aria-label={`Signed in as ${profileName}`}>{profileName.charAt(0).toUpperCase()}</button>
         </header>
 
         <div className="task-content">
+          {status && (
+            <p className={`status-message dashboard-status status-${status.kind}`} role={status.kind === "error" ? "alert" : "status"} aria-live="polite">
+              {status.text}
+            </p>
+          )}
           <div className="welcome-line"><span className="welcome-sparkle">✳</span> A FRESH START, EVERY DAY</div>
           <div className="tasks-title-row">
             <div><h1>{activeView === "today" ? "Today’s focus" : pageTitle}</h1><p>{activeView === "today" ? "One thing at a time. You’ve got this." : "A little progress adds up to a lot."}</p></div>

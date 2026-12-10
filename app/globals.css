@@ -90,6 +90,12 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 .primary-button:hover { background: #6958c2; transform: translateY(-1px); }
 .auth-submit { height: 45px; margin-top: 1px; border-radius: 6px; font-size: 11px; }
 .auth-submit span { font-size: 15px; font-weight: 400; }
+.auth-submit:disabled, .google-button:disabled, .forgot-link:disabled { cursor: wait; opacity: .68; transform: none; }
+.status-message { margin: 2px 0 0; padding: 10px 12px; border: 1px solid transparent; border-radius: 6px; font-size: 10px; line-height: 1.45; }
+.status-error { border-color: #efcfd3; color: #9a4652; background: #fff5f6; }
+.status-success { border-color: #cfe7d8; color: #4f8061; background: #f3faf6; }
+.status-info { border-color: #ded9ef; color: #655b91; background: #f8f6ff; }
+.dashboard-status { margin: 0 0 18px; }
 .auth-switch { margin: 23px 0 0; color: #85848e; text-align: center; font-size: 10px; }
 .auth-switch button { padding: 0; border: 0; color: #7161c4; background: none; font-weight: 650; cursor: pointer; }
 .demo-note { margin: 19px 0 0; color: #aaa9b1; text-align: center; font-size: 9px; }
