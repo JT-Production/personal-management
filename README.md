@@ -20,6 +20,10 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
+## Todo due dates
+
+Before using date-based tasks, apply the SQL in `supabase/migrations/20261211123300_add_todo_due_date.sql` to your Supabase database. Existing tasks keep their current Today or Upcoming category until a due date is set.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:

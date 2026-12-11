@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, Suspense, useEffect, useMemo, useState } from "react";
 import { getSupabaseBrowserClient } from "./lib/supabase/browser-clients";
 import type { User } from "@supabase/supabase-js";
 
@@ -9,16 +9,39 @@ type Todo = {
   title: string;
   completed: boolean;
   group: "today" | "upcoming";
+  dueDate: string | null;
 };
 
 type View = "all" | "today" | "upcoming" | "completed";
+type TodoCategory = Todo["group"] | "past";
+
+function getLocalDateString(date = new Date()) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function getTodoCategory(todo: Todo, today: string): TodoCategory {
+  if (!todo.dueDate) return todo.group;
+  if (todo.dueDate > today) return "upcoming";
+  if (todo.dueDate < today) return "past";
+  return "today";
+}
+
+function formatDueDate(dueDate: string) {
+  const [year, month, day] = dueDate.split("-").map(Number);
+  return new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }).format(
+    new Date(year, month - 1, day)
+  );
+}
 
 const initialTodos: Todo[] = [
-  { id: 1, title: "Review project proposal", completed: true, group: "today" },
-  { id: 2, title: "Send the design files to Alex", completed: false, group: "today" },
-  { id: 3, title: "Prepare notes for team sync", completed: false, group: "today" },
-  { id: 4, title: "Plan next week’s priorities", completed: false, group: "upcoming" },
-  { id: 5, title: "Update portfolio website", completed: false, group: "upcoming" },
+  { id: 1, title: "Review project proposal", completed: true, group: "today", dueDate: null },
+  { id: 2, title: "Send the design files to Alex", completed: false, group: "today", dueDate: null },
+  { id: 3, title: "Prepare notes for team sync", completed: false, group: "today", dueDate: null },
+  { id: 4, title: "Plan next week’s priorities", completed: false, group: "upcoming", dueDate: null },
+  { id: 5, title: "Update portfolio website", completed: false, group: "upcoming", dueDate: null },
 ];
 
 const navigation: { id: View; label: string; icon: string }[] = [
@@ -85,7 +108,7 @@ function GoogleMark() {
   );
 }
 
-export default function Home() {
+function HomeContent() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isSignUp, setIsSignUp] = useState(false);
   const [userName, setUserName] = useState("Jamie");
@@ -93,6 +116,7 @@ export default function Home() {
   const [activeView, setActiveView] = useState<View>("all");
   const [search, setSearch] = useState("");
   const [newTodo, setNewTodo] = useState("");
+  const [newTodoDate, setNewTodoDate] = useState(getLocalDateString);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const supabase = useMemo(() => getSupabaseBrowserClient(), []);
@@ -104,17 +128,26 @@ export default function Home() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
  
 
-  const todayTodos = todos.filter((todo) => todo.group === "today");
+  const today = getLocalDateString();
+  const todayTodos = todos.filter((todo) => {
+    const category = getTodoCategory(todo, today);
+    return category === "today" || (category === "past" && !todo.completed);
+  });
   const completedToday = todayTodos.filter((todo) => todo.completed).length;
   const visibleTodos = useMemo(() => {
     const query = search.trim().toLowerCase();
     return todos.filter((todo) => {
+      const category = getTodoCategory(todo, today);
       const matchesView =
         activeView === "all" ||
-        (activeView === "completed" ? todo.completed : todo.group === activeView);
+        (activeView === "completed"
+          ? todo.completed
+          : activeView === "today"
+            ? category === "today" || (category === "past" && !todo.completed)
+            : category === "upcoming");
       return matchesView && todo.title.toLowerCase().includes(query);
     });
-  }, [activeView, search, todos]);
+  }, [activeView, search, todos, today]);
 
 
 
@@ -261,7 +294,7 @@ export default function Home() {
        async function loadTodos() {
     const { data, error } = await supabase
       .from("todos")
-      .select("id, title, completed, task_group, created_at")
+      .select("id, title, completed, task_group, due_date, created_at")
       .eq("user_id", currentUser?.id ?? "")
       .order("created_at", { ascending: false });
 
@@ -276,11 +309,13 @@ export default function Home() {
         title: string;
         completed: boolean;
         task_group: Todo["group"];
+        due_date: string | null;
       }) => ({
         id: todo?.id,
         title: todo.title,
         completed: todo.completed,
         group: todo.task_group,
+        dueDate: todo.due_date,
       }))
     );
   }
@@ -307,18 +342,20 @@ export default function Home() {
     event.preventDefault();
     const title = newTodo.trim();
     if (!title) return;
+    if (!newTodoDate) return;
     if (!currentUser) {
       setStatus({ kind: "error", text: "Sign in to add a task." });
       return;
     }
 
-    const group = activeView === "upcoming" ? "upcoming" : "today";
+    const group = newTodoDate > today ? "upcoming" : "today";
     const temporaryId = -Date.now();
     const optimisticTodo: Todo = {
       id: temporaryId,
       title,
       completed: false,
       group,
+      dueDate: newTodoDate,
     };
 
     setTodos((current) => [optimisticTodo, ...current]);
@@ -327,8 +364,8 @@ export default function Home() {
 
     const { data, error } = await supabase
       .from("todos")
-      .insert({ user_id: currentUser.id, title, task_group: group } as never)
-      .select("id, title, completed, task_group")
+      .insert({ user_id: currentUser.id, title, task_group: group, due_date: newTodoDate } as never)
+      .select("id, title, completed, task_group, due_date")
       .single();
 
     if (error || !data) {
@@ -343,6 +380,7 @@ export default function Home() {
       title: string;
       completed: boolean;
       task_group: Todo["group"];
+      due_date: string | null;
     };
     setTodos((current) =>
       current.map((todo) =>
@@ -352,6 +390,7 @@ export default function Home() {
               title: savedTodo.title,
               completed: savedTodo.completed,
               group: savedTodo.task_group,
+              dueDate: savedTodo.due_date,
             }
           : todo
       )
@@ -475,7 +514,11 @@ async function deleteTodo(todo: Todo) {
       ? currentUser.user_metadata.display_name
       : currentUser?.email?.split("@")[0] || firstName;
   const pageTitle = activeView === "all" ? "All tasks" : navigation.find((item) => item.id === activeView)?.label;
-  const dateLabel = new Intl.DateTimeFormat("en", { weekday: "long", month: "long", day: "numeric" }).format(new Date());
+  const dateLabel = today
+    ? new Intl.DateTimeFormat("en", { weekday: "long", month: "long", day: "numeric" }).format(
+        new Date(`${today}T00:00:00`)
+      )
+    : "";
 
   return (
     <main className="dashboard">
@@ -532,24 +575,58 @@ async function deleteTodo(todo: Todo) {
           <div className="list-heading"><div><h2>{activeView === "all" ? "Your tasks" : pageTitle}</h2><span>{visibleTodos.length} {visibleTodos.length === 1 ? "task" : "tasks"}</span></div><button className="subtle-button"><Icon name="more" size={19} /><span className="sr-only">More task options</span></button></div>
           <form className="add-task" onSubmit={addTodo}>
             <Icon name="plus" size={19} />
-            <input value={newTodo} onChange={(event) => setNewTodo(event.target.value)} placeholder="Add a task to your day..." aria-label="New task" />
-            <button type="submit" disabled={!newTodo.trim()}>Add task <span>↵</span></button>
+            <input value={newTodo} onChange={(event) => setNewTodo(event.target.value)} placeholder="Add a task..." aria-label="New task" />
+            <input
+              type="date"
+              value={newTodoDate}
+              onChange={(event) => setNewTodoDate(event.target.value)}
+              aria-label="Task date"
+              required
+            />
+            <button type="submit" disabled={!newTodo.trim() || !newTodoDate}>Add task <span>↵</span></button>
           </form>
 
           <div className="todo-list">
-            {visibleTodos.map((todo) => (
+            {visibleTodos.map((todo) => {
+              const category = getTodoCategory(todo, today);
+              const tagClass =
+                category === "past" ? (todo.completed ? "completed" : "overdue") : category;
+              const tagLabel =
+                category === "past"
+                  ? todo.completed ? "Completed" : "Past task"
+                  : category === "today" ? "Today" : "Upcoming";
+
+              return (
               <div className={`todo-item${todo.completed ? " todo-completed" : ""}`} key={todo.id}>
                 <button className={`todo-check${todo.completed ? " checked" : ""}`} aria-label={todo.completed ? `Mark ${todo.title} incomplete` : `Complete ${todo.title}`} onClick={() => toggleTodo(todo)}>{todo.completed && <span>✓</span>}</button>
                 <span className="todo-title">{todo.title}</span>
-                <span className={`todo-tag ${todo.group}`}>{todo.group === "today" ? "Today" : "Upcoming"}</span>
+                {todo.dueDate && <time className="todo-due-date" dateTime={todo.dueDate}>{formatDueDate(todo.dueDate)}</time>}
+                <span className={`todo-tag ${tagClass}`}>{tagLabel}</span>
                 <button className="delete-task" aria-label={`Delete ${todo.title}`} onClick={() => deleteTodo(todo)}>×</button>
               </div>
-            ))}
+              );
+            })}
             {visibleTodos.length === 0 && <div className="empty-state"><span className="empty-icon"><Icon name="check" size={22} /></span><strong>Nothing on your list right now.</strong><p>Add a task above and take it one step at a time.</p></div>}
           </div>
           <p className="gentle-reminder"><Icon name="sparkle" size={15} /> You don’t have to do it all. Just the next thing.</p>
         </div>
       </section>
     </main>
+  );
+}
+
+export default function Home() {
+  return (
+    <Suspense
+      fallback={
+        <main className="auth-page" aria-busy="true">
+          <section className="auth-panel">
+            <p className="status-message status-info">Getting your day ready...</p>
+          </section>
+        </main>
+      }
+    >
+      <HomeContent />
+    </Suspense>
   );
 }
